@@ -1,0 +1,65 @@
+name: Publish npm package
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test (DSH ${{ matrix.runtime }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: ['0.2.0-rc.2', '0.2.1-rc.2']
+    defaults:
+      run:
+        working-directory: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.14.0'
+          cache: pnpm
+          cache-dependency-path: test/pnpm-lock.yaml
+
+      - run: pnpm install --ignore-workspace --ignore-scripts --frozen-lockfile
+
+      - name: Test
+        env:
+          DSH_TEST_RUNTIME_VERSION: ${{ matrix.runtime }}
+        run: node run.mjs
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.14.0'
+
+      - name: Verify tag matches package version
+        run: |
+          node -e "const p=require('./package.json'); if ('v' + p.version !== process.env.GITHUB_REF_NAME) { console.error('Tag ' + process.env.GITHUB_REF_NAME + ' does not match package version ' + p.version); process.exit(1) }"
+
+      - name: Install npm CLI with trusted publishing support
+        run: npm install --global npm@11.15.0
+
+      - name: Publish to npm
+        run: npm publish --access public --registry https://registry.npmjs.org/
